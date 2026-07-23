@@ -60,6 +60,20 @@ const bottom = garment("BOTTOM", {
   styleTags: ["korean", "clean", "minimal"],
 });
 
+const hotWeather = {
+  locationName: "東京都",
+  observedAt: "2026-07-23T09:00",
+  weatherCode: 1,
+  weatherLabel: "晴れ",
+  currentTemperature: 31,
+  maxTemperature: 35,
+  minTemperature: 26,
+  humidity: 78,
+  currentPrecipitation: 0,
+  precipitationSum: 0,
+  precipitationProbability: 10,
+};
+
 test("10日以内に着たトップスを通常候補から除外する", () => {
   const tops = Array.from({ length: 7 }, (_, index) => garment(`TOP_${index + 1}`));
   const result = recommendTops({
@@ -131,4 +145,67 @@ test("候補不足時だけ10日ルールを緩和し例外を明示する", () 
   assert.equal(result.recommendations.length, 3);
   assert.ok(result.recommendations.every((item) => item.exceptionReason?.includes("10日ルール")));
   assert.ok(result.notices.some((notice) => notice.includes("10日ルール")));
+});
+
+test("暑く湿度が高い日は薄手の半袖を天候点で優先する", () => {
+  const coolTop = garment("COOL_TOP", {
+    sleeveType: "short",
+    thickness: "thin",
+    material: "linen",
+  });
+  const warmTop = garment("WARM_TOP", {
+    category: "sweatshirt",
+    sleeveType: "long",
+    thickness: "thick",
+    material: "cotton",
+  });
+  const result = recommendTops({
+    garments: [bottom, warmTop, coolTop],
+    history: [],
+    bottom,
+    condition: "auto",
+    today: "2026-07-23",
+    weather: hotWeather,
+  });
+
+  assert.equal(result.recommendations[0].garment.id, "COOL_TOP");
+  assert.equal(result.recommendations[0].breakdown.weather, 15);
+  assert.ok(
+    result.recommendations[0].breakdown.weather >
+      result.recommendations[1].breakdown.weather,
+  );
+});
+
+test("天気がない場合も中立点でコーデ提案を継続する", () => {
+  const result = recommendTops({
+    garments: [bottom, garment("TOP_1")],
+    history: [],
+    bottom,
+    condition: "auto",
+    today: "2026-07-23",
+    weather: null,
+  });
+
+  assert.equal(result.recommendations.length, 1);
+  assert.equal(result.recommendations[0].breakdown.weather, 12);
+  assert.equal(result.weather, null);
+});
+
+test("真夏日に長袖を明示指定した場合は注意を表示する", () => {
+  const result = recommendTops({
+    garments: [
+      bottom,
+      garment("LONG_TOP", {
+        category: "long_sleeve_tshirt",
+        sleeveType: "long",
+      }),
+    ],
+    history: [],
+    bottom,
+    condition: "long",
+    today: "2026-07-23",
+    weather: hotWeather,
+  });
+
+  assert.ok(result.notices.some((notice) => notice.includes("長袖は暑く感じる")));
 });

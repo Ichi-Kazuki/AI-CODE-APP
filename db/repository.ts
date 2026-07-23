@@ -1,8 +1,11 @@
 import type {
+  AppSettings,
   Condition,
   Garment,
   GarmentInput,
+  LocationCandidate,
   OutfitHistory,
+  WeatherSnapshot,
 } from "@/lib/types";
 import { getD1 } from "./index";
 import { ensureDatabase } from "./runtime";
@@ -45,6 +48,18 @@ interface HistoryRow {
   temperature_low: number | null;
   humidity: number | null;
   recommendation_rank: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SettingsRow {
+  id: string;
+  location_name: string;
+  admin1: string | null;
+  country: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
   created_at: string;
   updated_at: string;
 }
@@ -104,6 +119,20 @@ function mapHistory(row: HistoryRow): OutfitHistory {
   };
 }
 
+function mapSettings(row: SettingsRow): AppSettings {
+  return {
+    id: row.id,
+    locationName: row.location_name,
+    admin1: row.admin1,
+    country: row.country,
+    latitude: row.latitude,
+    longitude: row.longitude,
+    timezone: row.timezone,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export async function listGarments(): Promise<Garment[]> {
   await ensureDatabase();
   const result = await getD1()
@@ -119,6 +148,54 @@ export async function listHistory(limit = 120): Promise<OutfitHistory[]> {
     .bind(limit)
     .all<HistoryRow>();
   return result.results.map(mapHistory);
+}
+
+export async function getSettings(): Promise<AppSettings> {
+  await ensureDatabase();
+  const row = await getD1()
+    .prepare("SELECT * FROM app_settings WHERE id = 'default'")
+    .first<SettingsRow>();
+  if (!row) throw new Error("地域設定を読み込めませんでした。");
+  return mapSettings(row);
+}
+
+export async function saveSettings(input: LocationCandidate): Promise<AppSettings> {
+  await ensureDatabase();
+  if (
+    !input.name.trim() ||
+    !Number.isFinite(input.latitude) ||
+    !Number.isFinite(input.longitude)
+  ) {
+    throw new Error("地域情報が正しくありません。");
+  }
+  const now = new Date().toISOString();
+  const timezone = input.timezone.startsWith("Asia/") ? input.timezone : "Asia/Tokyo";
+  await getD1()
+    .prepare(`
+      INSERT INTO app_settings (
+        id, location_name, admin1, country, latitude, longitude, timezone, created_at, updated_at
+      ) VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        location_name = excluded.location_name,
+        admin1 = excluded.admin1,
+        country = excluded.country,
+        latitude = excluded.latitude,
+        longitude = excluded.longitude,
+        timezone = excluded.timezone,
+        updated_at = excluded.updated_at
+    `)
+    .bind(
+      input.name.trim(),
+      input.admin1?.trim() || null,
+      input.country.trim() || "日本",
+      input.latitude,
+      input.longitude,
+      timezone,
+      now,
+      now,
+    )
+    .run();
+  return getSettings();
 }
 
 export async function saveGarment(input: GarmentInput): Promise<Garment> {
@@ -228,6 +305,7 @@ export async function saveHistory(input: {
   bottomId: string;
   context: Condition;
   recommendationRank?: number | null;
+  weather?: WeatherSnapshot | null;
 }): Promise<OutfitHistory> {
   await ensureDatabase();
   const d1 = getD1();
@@ -236,12 +314,18 @@ export async function saveHistory(input: {
   await d1
     .prepare(`
       INSERT INTO outfit_history (
-        id, date, top_id, bottom_id, context, recommendation_rank, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        id, date, top_id, bottom_id, context, weather_snapshot,
+        temperature_high, temperature_low, humidity, recommendation_rank,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(date) DO UPDATE SET
         top_id = excluded.top_id,
         bottom_id = excluded.bottom_id,
         context = excluded.context,
+        weather_snapshot = excluded.weather_snapshot,
+        temperature_high = excluded.temperature_high,
+        temperature_low = excluded.temperature_low,
+        humidity = excluded.humidity,
         recommendation_rank = excluded.recommendation_rank,
         updated_at = excluded.updated_at
     `)
@@ -251,6 +335,10 @@ export async function saveHistory(input: {
       input.topId,
       input.bottomId,
       input.context,
+      input.weather ? JSON.stringify(input.weather) : null,
+      input.weather ? Math.round(input.weather.maxTemperature) : null,
+      input.weather ? Math.round(input.weather.minTemperature) : null,
+      input.weather ? Math.round(input.weather.humidity) : null,
       input.recommendationRank ?? null,
       now,
       now,

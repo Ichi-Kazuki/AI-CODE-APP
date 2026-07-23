@@ -49,11 +49,26 @@ const createHistorySql = `
   )
 `;
 
+const createSettingsSql = `
+  CREATE TABLE IF NOT EXISTS app_settings (
+    id TEXT PRIMARY KEY NOT NULL,
+    location_name TEXT NOT NULL,
+    admin1 TEXT,
+    country TEXT NOT NULL DEFAULT '日本',
+    latitude REAL NOT NULL,
+    longitude REAL NOT NULL,
+    timezone TEXT NOT NULL DEFAULT 'Asia/Tokyo',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+`;
+
 async function initialize() {
   const d1 = getD1();
   await d1.batch([
     d1.prepare(createGarmentsSql),
     d1.prepare(createHistorySql),
+    d1.prepare(createSettingsSql),
     d1.prepare(
       "CREATE INDEX IF NOT EXISTS garments_type_available_idx ON garments(type, available)",
     ),
@@ -68,13 +83,22 @@ async function initialize() {
     ),
   ]);
 
+  const now = new Date().toISOString();
+  await d1
+    .prepare(`
+      INSERT OR IGNORE INTO app_settings (
+        id, location_name, admin1, country, latitude, longitude, timezone, created_at, updated_at
+      ) VALUES ('default', '東京都', '東京都', '日本', 35.6762, 139.6503, 'Asia/Tokyo', ?, ?)
+    `)
+    .bind(now, now)
+    .run();
+
   const countRow = await d1
     .prepare("SELECT COUNT(*) AS count FROM garments")
     .first<{ count: number }>();
 
   if (Number(countRow?.count ?? 0) > 0) return;
 
-  const now = new Date().toISOString();
   const insertSql = `
     INSERT OR IGNORE INTO garments (
       id, name, type, category, sleeve_type, primary_color, secondary_color,

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 export const garments = sqliteTable(
   "garments",
@@ -60,3 +60,15 @@ export const outfitHistory = sqliteTable(
     index("outfit_history_top_idx").on(table.topId),
   ],
 );
+
+export const appSettings = sqliteTable("app_settings", {
+  id: text("id").primaryKey(),
+  locationName: text("location_name").notNull(),
+  admin1: text("admin1"),
+  country: text("country").notNull().default("日本"),
+  latitude: real("latitude").notNull(),
+  longitude: real("longitude").notNull(),
+  timezone: text("timezone").notNull().default("Asia/Tokyo"),
+  createdAt: text("created_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: text("updated_at").notNull().default(sql`CURRENT_TIMESTAMP`),
+});

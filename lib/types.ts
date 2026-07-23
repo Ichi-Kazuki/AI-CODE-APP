@@ -69,6 +69,42 @@ export interface OutfitHistory {
   updatedAt: string;
 }
 
+export interface AppSettings {
+  id: string;
+  locationName: string;
+  admin1: string | null;
+  country: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LocationCandidate {
+  id: number;
+  name: string;
+  admin1: string | null;
+  country: string;
+  latitude: number;
+  longitude: number;
+  timezone: string;
+}
+
+export interface WeatherSnapshot {
+  locationName: string;
+  observedAt: string;
+  weatherCode: number;
+  weatherLabel: string;
+  currentTemperature: number;
+  maxTemperature: number;
+  minTemperature: number;
+  humidity: number;
+  currentPrecipitation: number;
+  precipitationSum: number;
+  precipitationProbability: number | null;
+}
+
 export interface RecommendationBreakdown {
   compatibility: number;
   silhouette: number;
@@ -94,4 +130,6 @@ export interface RecommendationResult {
   recommendations: Recommendation[];
   notices: string[];
   yesterday: OutfitHistory | null;
+  weather: WeatherSnapshot | null;
+  weatherWarning: string | null;
 }

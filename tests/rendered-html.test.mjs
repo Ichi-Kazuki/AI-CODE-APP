@@ -16,6 +16,11 @@ test("My AI Closetの主要フローが画面に実装されている", async ()
   assert.match(page, /コーデを考える/);
   assert.match(page, /これを着る/);
   assert.match(page, /\/api\/history/);
+  assert.match(page, /現在気温/);
+  assert.match(page, /今日の降水/);
+  assert.match(page, /地域設定/);
+  assert.match(page, /\/api\/weather/);
+  assert.match(page, /\/api\/locations/);
   assert.doesNotMatch(page, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
 

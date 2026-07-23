@@ -3,21 +3,30 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { shiftDate } from "@/lib/dates";
 import type {
+  AppSettings,
   Condition,
   Garment,
   GarmentInput,
+  LocationCandidate,
   OutfitHistory,
   Recommendation,
   RecommendationResult,
+  WeatherSnapshot,
 } from "@/lib/types";
 
-type View = "today" | "closet" | "history";
+type View = "today" | "closet" | "history" | "settings";
 
 interface BootstrapData {
   garments: Garment[];
   history: OutfitHistory[];
+  settings: AppSettings;
   today: string;
   yesterday: OutfitHistory | null;
+}
+
+interface WeatherResponse {
+  weather: WeatherSnapshot | null;
+  warning: string | null;
 }
 
 interface GarmentDraft extends GarmentInput {
@@ -197,6 +206,13 @@ export default function Home() {
     bottomId: string;
     context: Condition;
   } | null>(null);
+  const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
+  const [weatherWarning, setWeatherWarning] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [locationQuery, setLocationQuery] = useState("");
+  const [locationResults, setLocationResults] = useState<LocationCandidate[]>([]);
+  const [searchingLocations, setSearchingLocations] = useState(false);
+  const [savingLocationId, setSavingLocationId] = useState<number | null>(null);
 
   const loadData = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -211,9 +227,32 @@ export default function Home() {
     }
   }, []);
 
+  const loadWeather = useCallback(async () => {
+    setWeatherLoading(true);
+    try {
+      const response = await requestJson<WeatherResponse>("/api/weather", {
+        cache: "no-store",
+      });
+      setWeather(response.weather);
+      setWeatherWarning(response.warning);
+    } catch {
+      setWeather(null);
+      setWeatherWarning("天気情報を取得できませんでした。コーデ提案は天候なしで利用できます。");
+    } finally {
+      setWeatherLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    void loadData();
+    const timer = window.setTimeout(() => void loadData(), 0);
+    return () => window.clearTimeout(timer);
   }, [loadData]);
+
+  useEffect(() => {
+    if (!data?.settings.updatedAt) return;
+    const timer = window.setTimeout(() => void loadWeather(), 0);
+    return () => window.clearTimeout(timer);
+  }, [data?.settings.updatedAt, loadWeather]);
 
   useEffect(() => {
     if (!toast) return;
@@ -252,6 +291,8 @@ export default function Home() {
         body: JSON.stringify({ bottomId: selectedBottomId, condition }),
       });
       setResults(nextResults);
+      setWeather(nextResults.weather);
+      setWeatherWarning(nextResults.weatherWarning);
       window.setTimeout(() => {
         document.getElementById("recommendations")?.scrollIntoView({ behavior: "smooth" });
       }, 50);
@@ -279,6 +320,7 @@ export default function Home() {
           bottomId: selectedBottomId,
           context: condition,
           recommendationRank: wearCandidate.rank,
+          weather: results?.weather ?? weather,
         }),
       });
       setWearCandidate(null);
@@ -369,6 +411,52 @@ export default function Home() {
     }
   }
 
+  async function searchLocations(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query = locationQuery.trim();
+    if (query.length < 2) {
+      setError("地域名を2文字以上入力してください。");
+      return;
+    }
+    setSearchingLocations(true);
+    setError(null);
+    try {
+      const response = await requestJson<{ locations: LocationCandidate[] }>(
+        `/api/locations?q=${encodeURIComponent(query)}`,
+        { cache: "no-store" },
+      );
+      setLocationResults(response.locations);
+      if (response.locations.length === 0) {
+        setError("候補が見つかりませんでした。市区町村名を変えてお試しください。");
+      }
+    } catch (searchError) {
+      setError(searchError instanceof Error ? searchError.message : "地域を検索できませんでした。");
+    } finally {
+      setSearchingLocations(false);
+    }
+  }
+
+  async function saveLocation(location: LocationCandidate) {
+    setSavingLocationId(location.id);
+    setError(null);
+    try {
+      const response = await requestJson<{ settings: AppSettings }>("/api/settings", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(location),
+      });
+      setData((current) => current ? { ...current, settings: response.settings } : current);
+      setResults(null);
+      setLocationResults([]);
+      setLocationQuery("");
+      setToast(`${response.settings.locationName}を天気の地域に設定しました。`);
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : "地域設定を保存できませんでした。");
+    } finally {
+      setSavingLocationId(null);
+    }
+  }
+
   function openHistory(entry?: OutfitHistory, date?: string) {
     setHistoryDraft({
       id: entry?.id,
@@ -410,7 +498,7 @@ export default function Home() {
           <span className="brand-mark brand-mark--small">MC</span>
           <span><strong>My AI Closet</strong><small>今日のコーデ</small></span>
         </button>
-        <span className="phase-badge">Phase 1</span>
+        <span className="phase-badge">Phase 2</span>
       </header>
 
       <main className="app-shell">
@@ -426,7 +514,49 @@ export default function Home() {
             <section className="hero">
               <p className="eyebrow">{formatDate(data.today)}</p>
               <h1>今日の一着を、<br /><em>迷わず決める。</em></h1>
-              <p>ボトムスを選ぶだけ。履歴と相性から、今日のトップ5をつくります。</p>
+              <p>ボトムスを選ぶだけ。履歴・相性・今日の天気から、トップ5をつくります。</p>
+            </section>
+
+            <section className={`weather-card${weather ? "" : " weather-card--fallback"}`} aria-label="今日の天気">
+              <div className="weather-card__heading">
+                <div>
+                  <span className="section-kicker">TODAY&apos;S WEATHER</span>
+                  <strong>{data.settings.locationName}</strong>
+                </div>
+                <button type="button" onClick={() => setView("settings")}>地域を変更</button>
+              </div>
+              {weatherLoading ? (
+                <div className="weather-loading" aria-live="polite">
+                  <span />
+                  <p>天気を取得しています…</p>
+                </div>
+              ) : weather ? (
+                <>
+                  <div className="weather-card__main">
+                    <div>
+                      <span>{weather.weatherLabel}</span>
+                      <strong>{Math.round(weather.currentTemperature)}<small>℃</small></strong>
+                      <small>現在気温</small>
+                    </div>
+                    <dl className="weather-metrics">
+                      <div><dt>最高</dt><dd>{Math.round(weather.maxTemperature)}℃</dd></div>
+                      <div><dt>最低</dt><dd>{Math.round(weather.minTemperature)}℃</dd></div>
+                      <div><dt>湿度</dt><dd>{Math.round(weather.humidity)}%</dd></div>
+                    </dl>
+                  </div>
+                  <div className="rain-metrics">
+                    <span>現在の降水 <strong>{weather.currentPrecipitation.toFixed(1)} mm</strong></span>
+                    <span>今日の降水 <strong>{weather.precipitationSum.toFixed(1)} mm</strong></span>
+                    <span>降水確率 <strong>{weather.precipitationProbability === null ? "—" : `${Math.round(weather.precipitationProbability)}%`}</strong></span>
+                  </div>
+                </>
+              ) : (
+                <div className="weather-fallback">
+                  <strong>天気なしでも提案できます</strong>
+                  <p>{weatherWarning ?? "天気情報を取得できませんでした。"}</p>
+                  <button type="button" onClick={() => void loadWeather()}>もう一度取得</button>
+                </div>
+              )}
             </section>
 
             <section className="yesterday-card" aria-label="昨日の着用情報">
@@ -560,6 +690,7 @@ export default function Home() {
                           <span><ColorSwatch color={recommendation.garment.primaryColor} />{colorLabels[recommendation.garment.primaryColor] ?? recommendation.garment.primaryColor}</span>
                           <span>{silhouetteLabels[recommendation.garment.silhouette] ?? recommendation.garment.silhouette}</span>
                           {recommendation.garment.styleTags.slice(0, 2).map((tag) => <span key={tag}>{tag}</span>)}
+                          <span>天候 {recommendation.breakdown.weather}/15</span>
                         </div>
                         <p className="recommendation-reason">{recommendation.reason}</p>
                         {recommendation.exceptionReason && (
@@ -641,6 +772,9 @@ export default function Home() {
                         <strong>{top?.name ?? "削除済みトップス"}</strong>
                         <span>{bottom?.name ?? "削除済みボトムス"}</span>
                         <small>条件: {conditionLabels[entry.context] ?? entry.context}{entry.recommendationRank ? ` ・ 提案${entry.recommendationRank}位` : ""}</small>
+                        {entry.temperatureHigh !== null && (
+                          <small>天気: 最高 {entry.temperatureHigh}℃ / 最低 {entry.temperatureLow ?? "—"}℃ / 湿度 {entry.humidity ?? "—"}%</small>
+                        )}
                       </div>
                       <div className="history-actions">
                         <button type="button" onClick={() => openHistory(entry)}>編集</button>
@@ -653,12 +787,77 @@ export default function Home() {
             )}
           </section>
         )}
+
+        {view === "settings" && (
+          <section className="page-section settings-page">
+            <div className="page-title-row">
+              <div>
+                <span className="section-kicker">WEATHER SETTINGS</span>
+                <h1>地域設定</h1>
+                <p>毎日の天気を取得する市区町村を登録します。日本国内の地域を検索できます。</p>
+              </div>
+            </div>
+
+            <section className="current-location" aria-label="現在の登録地域">
+              <span className="section-kicker">CURRENT LOCATION</span>
+              <div>
+                <strong>{data.settings.locationName}</strong>
+                <span>{[data.settings.admin1, data.settings.country].filter(Boolean).join(" / ")}</span>
+              </div>
+              <small>この地域の当日予報をコーデ評価に使用します。</small>
+            </section>
+
+            <form className="location-search" onSubmit={(event) => void searchLocations(event)}>
+              <label htmlFor="location-query">市区町村を検索</label>
+              <div>
+                <input
+                  id="location-query"
+                  value={locationQuery}
+                  onChange={(event) => setLocationQuery(event.target.value)}
+                  placeholder="例：新宿区、横浜市、大阪市"
+                  autoComplete="address-level2"
+                />
+                <button type="submit" disabled={searchingLocations}>
+                  {searchingLocations ? "検索中…" : "検索"}
+                </button>
+              </div>
+              <small>候補をタップすると、その地域を保存して天気を更新します。</small>
+            </form>
+
+            {locationResults.length > 0 && (
+              <div className="location-results" aria-label="地域の検索結果">
+                {locationResults.map((location) => (
+                  <button
+                    type="button"
+                    key={location.id}
+                    onClick={() => void saveLocation(location)}
+                    disabled={savingLocationId !== null}
+                  >
+                    <span>
+                      <strong>{location.name}</strong>
+                      <small>{[location.admin1, location.country].filter(Boolean).join(" / ")}</small>
+                    </span>
+                    <span aria-hidden="true">
+                      {savingLocationId === location.id ? "保存中…" : "選択 →"}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="settings-note">
+              <strong>天気が取得できないとき</strong>
+              <p>天候による加点・減点だけを外し、色・シルエット・履歴のルールで通常どおり提案します。</p>
+            </div>
+          </section>
+        )}
       </main>
 
       <nav className="bottom-nav" aria-label="メインメニュー">
         <button type="button" className={view === "today" ? "is-selected" : ""} onClick={() => setView("today")}><span aria-hidden="true">◐</span><strong>今日</strong></button>
         <button type="button" className={view === "closet" ? "is-selected" : ""} onClick={() => setView("closet")}><span aria-hidden="true">◇</span><strong>クローゼット</strong></button>
         <button type="button" className={view === "history" ? "is-selected" : ""} onClick={() => setView("history")}><span aria-hidden="true">◷</span><strong>履歴</strong></button>
+        <button type="button" className={view === "settings" ? "is-selected" : ""} onClick={() => setView("settings")}><span aria-hidden="true">⌖</span><strong>地域</strong></button>
       </nav>
 
       {toast && <div className="toast" role="status">✓ {toast}</div>}

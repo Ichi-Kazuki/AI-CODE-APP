@@ -1,5 +1,5 @@
 import { deleteHistory, saveHistory } from "@/db/repository";
-import type { Condition } from "@/lib/types";
+import type { Condition, WeatherSnapshot } from "@/lib/types";
 
 export async function PUT(request: Request) {
   try {
@@ -9,6 +9,7 @@ export async function PUT(request: Request) {
       bottomId?: string;
       context?: Condition;
       recommendationRank?: number | null;
+      weather?: WeatherSnapshot | null;
     };
     if (!payload.date || !payload.topId || !payload.bottomId) {
       return Response.json({ error: "日付、トップス、ボトムスは必須です。" }, { status: 400 });
@@ -19,6 +20,7 @@ export async function PUT(request: Request) {
       bottomId: payload.bottomId,
       context: payload.context ?? "auto",
       recommendationRank: payload.recommendationRank,
+      weather: payload.weather ?? null,
     });
     return Response.json({ history });
   } catch (error) {

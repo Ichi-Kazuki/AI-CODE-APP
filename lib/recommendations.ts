@@ -6,6 +6,7 @@ import type {
   Recommendation,
   RecommendationBreakdown,
   RecommendationResult,
+  WeatherSnapshot,
 } from "./types.ts";
 
 interface RecommendationInput {
@@ -15,6 +16,7 @@ interface RecommendationInput {
   condition: Condition;
   today: string;
   limit?: number;
+  weather?: WeatherSnapshot | null;
 }
 
 const neutralColors = new Set(["black", "white", "gray", "charcoal", "ivory", "navy"]);
@@ -82,6 +84,61 @@ function styleScore(top: Garment): number {
   return Math.min(10, score);
 }
 
+export function weatherScore(
+  top: Garment,
+  weather: WeatherSnapshot | null | undefined,
+): number {
+  if (!weather) return 12;
+
+  const temperature = weather.maxTemperature * 0.65 + weather.currentTemperature * 0.35;
+  let score = 9;
+
+  if (temperature >= 30) {
+    score += top.sleeveType === "short" ? 4 : -5;
+    if (top.thickness === "thin") score += 2;
+    if (top.thickness === "thick") score -= 3;
+  } else if (temperature >= 25) {
+    score += top.sleeveType === "short" ? 3 : -1;
+    if (top.thickness === "thin") score += 1;
+    if (top.thickness === "thick") score -= 2;
+  } else if (temperature >= 20) {
+    if (top.sleeveType === "long") score += 2;
+    if (top.thickness === "thick") score -= 1;
+  } else if (temperature >= 15) {
+    score += top.sleeveType === "long" ? 3 : -4;
+    if (top.thickness === "thick") score += 1;
+  } else {
+    score += top.sleeveType === "long" ? 3 : -5;
+    if (top.thickness === "thick") score += 3;
+    if (top.thickness === "thin") score -= 2;
+  }
+
+  const material = top.material?.toLowerCase() ?? "";
+  if (weather.humidity >= 75) {
+    if (top.thickness === "thin") score += 1;
+    if (top.thickness === "thick") score -= 1;
+    if (["linen", "rayon"].some((value) => material.includes(value))) score += 1;
+  }
+
+  const wet =
+    weather.currentPrecipitation > 0 ||
+    weather.precipitationSum >= 1 ||
+    (weather.precipitationProbability ?? 0) >= 50;
+  if (wet) {
+    if (top.rainSuitability !== null) score += Math.round((top.rainSuitability - 5) / 2);
+    if (material.includes("polyester") || material.includes("nylon")) score += 1;
+  }
+
+  if (top.temperatureMin !== null && temperature < top.temperatureMin) {
+    score -= Math.min(3, Math.ceil((top.temperatureMin - temperature) / 3));
+  }
+  if (top.temperatureMax !== null && temperature > top.temperatureMax) {
+    score -= Math.min(3, Math.ceil((temperature - top.temperatureMax) / 3));
+  }
+
+  return Math.max(0, Math.min(15, score));
+}
+
 function rotationScore(
   top: Garment,
   history: OutfitHistory[],
@@ -105,6 +162,7 @@ function createReason(top: Garment, bottom: Garment, breakdown: RecommendationBr
   if (breakdown.color >= 14) points.push(`${bottom.name}と色が合わせやすい`);
   if (breakdown.silhouette >= 18) points.push("上下のシルエットがきれいにまとまる");
   if (breakdown.style >= 8) points.push("韓国系・清潔感のある印象を作りやすい");
+  if (breakdown.weather >= 13) points.push("今日の気温・湿度・降水に合わせやすい");
   if (breakdown.rotation >= 4) points.push("最近出番が少なく、ローテーションにも良い");
   if (points.length < 2) points.push(`${top.category.replaceAll("_", " ")}としてバランスが良い`);
   return `${points.slice(0, 2).join("。")}。`;
@@ -117,6 +175,7 @@ function scoreTop(
   today: string,
   yesterdayTop: Garment | null,
   lastWorn: string | undefined,
+  weather: WeatherSnapshot | null | undefined,
 ) {
   const repeatPenalty =
     yesterdayTop && yesterdayTop.primaryColor === top.primaryColor ? -3 : 0;
@@ -124,7 +183,7 @@ function scoreTop(
     compatibility: compatibilityScore(top, bottom),
     silhouette: silhouetteScore(top, bottom),
     color: colorScore(top, bottom),
-    weather: 12,
+    weather: weatherScore(top, weather),
     style: styleScore(top),
     tpo: 8,
     rotation: rotationScore(top, history, today, lastWorn),
@@ -151,6 +210,7 @@ export function recommendTops({
   condition,
   today,
   limit = 5,
+  weather = null,
 }: RecommendationInput): RecommendationResult {
   const tops = garments.filter(
     (item) => item.type === "top" && item.available && matchesCondition(item, condition),
@@ -170,6 +230,7 @@ export function recommendTops({
       today,
       yesterdayTop,
       lastWorn.get(top.id),
+      weather,
     );
     return {
       top,
@@ -256,5 +317,15 @@ export function recommendTops({
     notices.push(`条件に合うトップスは${recommendations.length}件でした。`);
   }
 
-  return { recommendations, notices, yesterday };
+  if (
+    weather &&
+    weather.maxTemperature >= 30 &&
+    ["long", "long_sleeve_shirt"].includes(condition)
+  ) {
+    notices.unshift(
+      `今日の最高気温は${Math.round(weather.maxTemperature)}℃です。長袖は暑く感じる可能性があります。`,
+    );
+  }
+
+  return { recommendations, notices, yesterday, weather, weatherWarning: null };
 }

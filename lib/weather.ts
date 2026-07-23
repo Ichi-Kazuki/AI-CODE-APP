@@ -110,9 +110,18 @@ export async function fetchWeather(settings: AppSettings): Promise<WeatherSnapsh
   try {
     const response = await fetch(
       `https://api.open-meteo.com/v1/forecast?${params.toString()}`,
-      { signal: timeout.signal },
+      {
+        signal: timeout.signal,
+        headers: {
+          accept: "application/json",
+          "user-agent": "My-AI-Closet/1.0",
+        },
+      },
     );
-    if (!response.ok) throw new Error("天気サービスに接続できませんでした。");
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 240);
+      throw new Error(`Open-Meteo Forecast API ${response.status}: ${detail}`);
+    }
     const data = (await response.json()) as ForecastResponse;
     const current = data.current;
     const daily = data.daily;
@@ -150,7 +159,8 @@ export async function getWeatherSafely(settings: AppSettings): Promise<{
 }> {
   try {
     return { weather: await fetchWeather(settings), warning: null };
-  } catch {
+  } catch (error) {
+    console.error("Weather fetch failed", error);
     return {
       weather: null,
       warning: "天気情報を取得できなかったため、天候を考慮せず提案しています。",

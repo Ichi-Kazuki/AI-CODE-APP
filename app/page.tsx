@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { shiftDate } from "@/lib/dates";
+import {
+  bottomSeasonWarning,
+  isGarmentEligibleForSeason,
+  seasonForDate,
+} from "@/lib/recommendations";
 import type {
   AppSettings,
   Condition,
@@ -63,6 +68,13 @@ const categoryOptions = {
     ["chino", "チノパン"],
     ["cargo", "カーゴパンツ"],
     ["shorts", "ショートパンツ"],
+    ["wide_slacks", "ワイドスラックス"],
+    ["wide_tapered_jeans", "ワイドテーパードジーンズ"],
+    ["wide_chino", "ワイドチノ"],
+    ["straight_jeans", "ストレートジーンズ"],
+    ["wide_straight_jeans", "ワイドストレートジーンズ"],
+    ["wide_cargo_pants", "ワイドカーゴパンツ"],
+    ["jeans", "ジーンズ"],
   ],
 } as const;
 
@@ -71,11 +83,13 @@ const colorOptions = [
   ["white", "白"],
   ["ivory", "アイボリー"],
   ["gray", "グレー"],
+  ["light_gray", "ライトグレー"],
   ["charcoal", "チャコール"],
   ["navy", "ネイビー"],
   ["blue", "ブルー"],
   ["light_blue", "ライトブルー"],
   ["indigo", "インディゴ"],
+  ["indigo_blue", "インディゴブルー"],
   ["beige", "ベージュ"],
   ["green", "グリーン"],
   ["burgundy", "バーガンディ"],
@@ -89,6 +103,17 @@ const silhouetteOptions = [
   ["straight", "ストレート"],
   ["tapered", "テーパード"],
   ["wide", "ワイド"],
+  ["wide_tapered", "ワイドテーパード"],
+  ["wide_straight", "ワイドストレート"],
+  ["unknown", "未設定"],
+] as const;
+
+const fitOptions = [
+  ["regular", "レギュラー"],
+  ["wide", "ワイド"],
+  ["relaxed", "リラックス"],
+  ["slim", "スリム"],
+  ["unknown", "未設定"],
 ] as const;
 
 const styleOptions = [
@@ -120,11 +145,13 @@ const colorHex: Record<string, string> = {
   white: "#f8f7f2",
   ivory: "#eee7d5",
   gray: "#a5a5a2",
+  light_gray: "#d2d4d3",
   charcoal: "#535553",
   navy: "#26344c",
   blue: "#5e83aa",
   light_blue: "#aac7dc",
   indigo: "#405a7a",
+  indigo_blue: "#344d70",
   beige: "#cdbb99",
   green: "#7d947d",
   burgundy: "#793e4b",
@@ -281,7 +308,25 @@ export default function Home() {
     () => data?.garments.filter((item) => item.type === "bottom") ?? [],
     [data],
   );
-  const availableBottoms = bottoms.filter((item) => item.available);
+  const currentSeason = data ? seasonForDate(data.today) : null;
+  const selectableBottoms = bottoms.filter((item) => item.available);
+  const availableBottoms = currentSeason
+    ? selectableBottoms.filter((item) =>
+        isGarmentEligibleForSeason(item, currentSeason),
+      )
+    : selectableBottoms;
+  const outOfSeasonBottoms = currentSeason
+    ? selectableBottoms.filter(
+        (item) => !isGarmentEligibleForSeason(item, currentSeason),
+      )
+    : [];
+  const selectedBottom = selectedBottomId
+    ? garmentById.get(selectedBottomId) ?? null
+    : null;
+  const selectedBottomWarning =
+    selectedBottom && currentSeason
+      ? bottomSeasonWarning(selectedBottom, currentSeason)
+      : null;
   const yesterdayTop = data?.yesterday ? garmentById.get(data.yesterday.topId) : null;
   const yesterdayBottom = data?.yesterday ? garmentById.get(data.yesterday.bottomId) : null;
   const todayHistory = data?.history.find((entry) => entry.date === data.today) ?? null;
@@ -622,6 +667,41 @@ export default function Home() {
                   </button>
                 ))}
               </div>
+              {outOfSeasonBottoms.length > 0 && (
+                <details className="seasonal-exceptions">
+                  <summary>
+                    季節外のボトムスを手動で選ぶ
+                    <span>{outOfSeasonBottoms.length}</span>
+                  </summary>
+                  <p>通常候補には含まれませんが、選択してコーデ提案を続けられます。</p>
+                  <div className="bottom-grid">
+                    {outOfSeasonBottoms.map((bottom) => (
+                      <button
+                        type="button"
+                        key={bottom.id}
+                        className={`bottom-card bottom-card--seasonal${selectedBottomId === bottom.id ? " is-selected" : ""}`}
+                        onClick={() => {
+                          setSelectedBottomId(bottom.id);
+                          setResults(null);
+                        }}
+                        aria-pressed={selectedBottomId === bottom.id}
+                      >
+                        <ColorSwatch color={bottom.primaryColor} large />
+                        <span className="bottom-card__copy">
+                          <strong>{bottom.name}</strong>
+                          <small>季節外・手動選択できます</small>
+                        </span>
+                        <span className="selection-mark" aria-hidden="true">✓</span>
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              )}
+              {selectedBottomWarning && (
+                <div className="alert alert--notice seasonal-warning" role="status">
+                  {selectedBottomWarning}
+                </div>
+              )}
             </section>
 
             <section className="workflow-section" aria-labelledby="condition-heading">
@@ -905,7 +985,8 @@ export default function Home() {
               {editingGarment.type === "top" && <label className="field"><span>袖丈</span><select value={editingGarment.sleeveType} onChange={(event) => setEditingGarment({ ...editingGarment, sleeveType: event.target.value as "short" | "long" })}><option value="short">半袖</option><option value="long">長袖</option></select></label>}
               <label className="field"><span>メインカラー</span><select value={editingGarment.primaryColor} onChange={(event) => setEditingGarment({ ...editingGarment, primaryColor: event.target.value })}>{colorOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
               <label className="field"><span>シルエット</span><select value={editingGarment.silhouette} onChange={(event) => setEditingGarment({ ...editingGarment, silhouette: event.target.value })}>{silhouetteOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-              <label className="field"><span>厚み</span><select value={editingGarment.thickness} onChange={(event) => setEditingGarment({ ...editingGarment, thickness: event.target.value })}><option value="thin">薄手</option><option value="medium">普通</option><option value="thick">厚手</option></select></label>
+              <label className="field"><span>フィット</span><select value={editingGarment.fit} onChange={(event) => setEditingGarment({ ...editingGarment, fit: event.target.value })}>{fitOptions.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+              <label className="field"><span>厚み</span><select value={editingGarment.thickness} onChange={(event) => setEditingGarment({ ...editingGarment, thickness: event.target.value })}><option value="thin">薄手</option><option value="medium">普通</option><option value="thick">厚手</option><option value="unknown">未設定</option></select></label>
               <label className="field field--full"><span>既存グループコード</span><input value={editingGarment.groupCode ?? ""} onChange={(event) => setEditingGarment({ ...editingGarment, groupCode: event.target.value })} placeholder="例: Gr-A2（任意）" /></label>
               <fieldset className="field field--full style-field"><legend>スタイル</legend><div className="style-toggle-grid">{styleOptions.map(([value, label]) => {
                 const selected = editingGarment.styleTags.includes(value);

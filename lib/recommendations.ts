@@ -41,6 +41,7 @@ export function isGarmentEligibleForSeason(
   season: Season,
 ): boolean {
   if (!garment.season.includes(season)) return false;
+  if (garment.type === "bottom") return true;
   if (season !== "summer") return true;
 
   if (!summerTopCategories.has(garment.category)) return false;
@@ -48,6 +49,17 @@ export function isGarmentEligibleForSeason(
     return garment.category === "long_sleeve_shirt";
   }
   return garment.sleeveType === "short";
+}
+
+export function bottomSeasonWarning(
+  bottom: Garment,
+  season: Season,
+): string | null {
+  if (bottom.type !== "bottom" || bottom.season.includes(season)) return null;
+  if (season === "winter") {
+    return "このボトムスは冬は寒く感じやすいため、通常はおすすめ対象外です。";
+  }
+  return "このボトムスは現在の季節では通常おすすめ対象外ですが、手動選択として提案を続けます。";
 }
 
 function lastWornDates(history: OutfitHistory[]) {
@@ -63,12 +75,12 @@ function colorScore(top: Garment, bottom: Garment): number {
   const topColor = top.primaryColor;
   const bottomColor = bottom.primaryColor;
   if (bottomColor === "black") return neutralColors.has(topColor) ? 15 : 14;
-  if (bottomColor === "gray" || bottomColor === "charcoal") {
+  if (["gray", "light_gray", "charcoal"].includes(bottomColor)) {
     return ["white", "black", "navy", "blue", "light_blue", "burgundy"].includes(topColor)
       ? 15
       : 13;
   }
-  if (bottomColor === "indigo" || bottomColor === "blue") {
+  if (["indigo", "indigo_blue", "blue", "light_blue"].includes(bottomColor)) {
     return ["white", "ivory", "gray", "black", "navy", "beige", "green"].includes(topColor)
       ? 15
       : 12;
@@ -83,7 +95,7 @@ function colorScore(top: Garment, bottom: Garment): number {
 }
 
 function silhouetteScore(top: Garment, bottom: Garment): number {
-  if (bottom.silhouette === "wide") {
+  if (["wide", "wide_tapered", "wide_straight"].includes(bottom.silhouette)) {
     if (["regular", "relaxed"].includes(top.silhouette)) return 20;
     if (top.silhouette === "oversized") return 18;
     if (top.silhouette === "compact") return 17;
@@ -291,6 +303,8 @@ export function recommendTops({
     strict.slice(0, limit).map((item) => ({ ...item, exceptionReason: null }));
   const selectedIds = new Set(selected.map((item) => item.top.id));
   const notices: string[] = [];
+  const seasonalBottomNotice = bottomSeasonWarning(bottom, currentSeason);
+  if (seasonalBottomNotice) notices.push(seasonalBottomNotice);
 
   if (selected.length < limit && yesterdayTop && !explicitYesterdayCategory) {
     const sameCategory = withinRotation

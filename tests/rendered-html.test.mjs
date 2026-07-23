@@ -5,9 +5,10 @@ import test from "node:test";
 const templateRoot = new URL("../", import.meta.url);
 
 test("My AI Closetの主要フローが画面に実装されている", async () => {
-  const [page, layout] = await Promise.all([
+  const [page, layout, recommendations] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/layout.tsx", import.meta.url), "utf8"),
+    readFile(new URL("../lib/recommendations.ts", import.meta.url), "utf8"),
   ]);
   assert.match(layout, /<html lang="ja">/i);
   assert.match(page, /My AI Closet/);
@@ -21,6 +22,8 @@ test("My AI Closetの主要フローが画面に実装されている", async ()
   assert.match(page, /地域設定/);
   assert.match(page, /\/api\/weather/);
   assert.match(page, /\/api\/locations/);
+  assert.match(page, /季節外のボトムスを手動で選ぶ/);
+  assert.match(recommendations, /このボトムスは冬は寒く感じやすいため/);
   assert.doesNotMatch(page, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });
 

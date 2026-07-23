@@ -1,9 +1,14 @@
 import { getD1 } from "./index";
-import { canonicalTopGarments, seedGarments } from "./seed";
+import {
+  canonicalBottomGarments,
+  canonicalTopGarments,
+  seedGarments,
+} from "./seed";
 import type { GarmentInput } from "@/lib/types";
 
 let initialization: Promise<void> | null = null;
 const WINTER_INVENTORY_MIGRATION = "winter_inventory_v1";
+const BOTTOM_INVENTORY_MIGRATION = "bottom_inventory_v1";
 
 const createGarmentsSql = `
   CREATE TABLE IF NOT EXISTS garments (
@@ -104,6 +109,22 @@ const updateCanonicalGarmentSql = `
   WHERE lower(name) = lower(?)
 `;
 
+const updateCanonicalGarmentByIdSql = `
+  UPDATE garments SET
+    name = ?, type = ?, category = ?, sleeve_type = ?, primary_color = ?,
+    secondary_color = ?, pattern = ?, material = ?, thickness = ?,
+    silhouette = ?, fit = ?, season = ?, style_tags = ?, formality = ?,
+    temperature_min = ?, temperature_max = ?, rain_suitability = ?,
+    group_code = ?, image_url = ?, notes = ?, updated_at = ?
+  WHERE id = ?
+`;
+
+const legacySampleBottoms = [
+  { id: "BOT_001", name: "黒ワイドスラックス" },
+  { id: "BOT_003", name: "グレーワイドスラックス" },
+  { id: "BOT_004", name: "ベージュテーパードチノ" },
+];
+
 function garmentValues(item: GarmentInput, now: string) {
   return [
     item.id as string,
@@ -131,6 +152,15 @@ function garmentValues(item: GarmentInput, now: string) {
     now,
     now,
   ];
+}
+
+function normalizedGarmentName(name: string) {
+  return name
+    .normalize("NFKC")
+    .replace(/[’‘`´]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("ja-JP");
 }
 
 async function syncCanonicalWardrobe(now: string) {
@@ -173,6 +203,77 @@ async function syncCanonicalWardrobe(now: string) {
   await d1
     .prepare("INSERT OR IGNORE INTO app_migrations (id, applied_at) VALUES (?, ?)")
     .bind(WINTER_INVENTORY_MIGRATION, now)
+    .run();
+}
+
+async function syncCanonicalBottoms(now: string) {
+  const d1 = getD1();
+  const applied = await d1
+    .prepare("SELECT id FROM app_migrations WHERE id = ?")
+    .bind(BOTTOM_INVENTORY_MIGRATION)
+    .first<{ id: string }>();
+  if (applied) return;
+
+  const existingResult = await d1
+    .prepare("SELECT id, name FROM garments WHERE type = 'bottom'")
+    .all<{ id: string; name: string }>();
+  const existingByName = new Map(
+    (existingResult.results ?? []).map((item) => [
+      normalizedGarmentName(item.name),
+      item,
+    ]),
+  );
+
+  const statements = canonicalBottomGarments.map((item) => {
+    const existing = existingByName.get(normalizedGarmentName(item.name));
+    if (!existing) {
+      return d1
+        .prepare(insertGarmentIfNameMissingSql)
+        .bind(...garmentValues(item, now), item.name);
+    }
+
+    return d1.prepare(updateCanonicalGarmentByIdSql).bind(
+      item.name,
+      item.type,
+      item.category,
+      item.sleeveType,
+      item.primaryColor,
+      item.secondaryColor ?? null,
+      item.pattern ?? "solid",
+      item.material ?? null,
+      item.thickness ?? "medium",
+      item.silhouette ?? "regular",
+      item.fit ?? "regular",
+      JSON.stringify(item.season ?? []),
+      JSON.stringify(item.styleTags ?? []),
+      item.formality ?? "medium",
+      item.temperatureMin ?? null,
+      item.temperatureMax ?? null,
+      item.rainSuitability ?? null,
+      item.groupCode ?? null,
+      item.imageUrl ?? null,
+      item.notes ?? null,
+      now,
+      existing.id,
+    );
+  });
+
+  statements.push(
+    ...legacySampleBottoms.map((item) =>
+      d1
+        .prepare(`
+          UPDATE garments
+          SET available = 0, updated_at = ?
+          WHERE id = ? AND lower(name) = lower(?)
+        `)
+        .bind(now, item.id, item.name),
+    ),
+  );
+
+  await d1.batch(statements);
+  await d1
+    .prepare("INSERT OR IGNORE INTO app_migrations (id, applied_at) VALUES (?, ?)")
+    .bind(BOTTOM_INVENTORY_MIGRATION, now)
     .run();
 }
 
@@ -220,6 +321,7 @@ async function initialize() {
   }
 
   await syncCanonicalWardrobe(now);
+  await syncCanonicalBottoms(now);
 }
 
 export async function ensureDatabase() {

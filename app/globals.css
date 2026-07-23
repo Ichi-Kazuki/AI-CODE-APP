@@ -226,10 +226,16 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .bottom-card__copy { min-width: 0; display: grid; gap: 5px; }
 .bottom-card__copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .bottom-card__copy small { color: var(--muted); font-size: 11px; }
+.bottom-card--seasonal { background: #f3eee5; border-style: dashed; }
 .selection-mark { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; background: #e8e6e0; color: transparent; font-size: 12px; }
 .is-selected .selection-mark { background: var(--green); color: #fff; }
 .color-swatch { width: 13px; height: 13px; display: inline-block; border: 1px solid rgba(29,37,34,.14); border-radius: 50%; }
 .color-swatch--large { width: 46px; height: 46px; box-shadow: inset 0 0 0 5px rgba(255,255,255,.22); }
+.seasonal-exceptions { margin-top: 14px; padding: 13px; border: 1px dashed #c8c2b7; border-radius: 16px; }
+.seasonal-exceptions summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; font-weight: 800; cursor: pointer; }
+.seasonal-exceptions summary span { min-width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: #e5dfd3; color: var(--ink); font-size: 10px; }
+.seasonal-exceptions > p { margin: 10px 0 12px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.seasonal-warning { margin-top: 12px; }
 
 .condition-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
 .condition-chip {

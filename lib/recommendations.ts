@@ -1,0 +1,260 @@
+import { daysBetween, shiftDate } from "./dates.ts";
+import type {
+  Condition,
+  Garment,
+  OutfitHistory,
+  Recommendation,
+  RecommendationBreakdown,
+  RecommendationResult,
+} from "./types.ts";
+
+interface RecommendationInput {
+  garments: Garment[];
+  history: OutfitHistory[];
+  bottom: Garment;
+  condition: Condition;
+  today: string;
+  limit?: number;
+}
+
+const neutralColors = new Set(["black", "white", "gray", "charcoal", "ivory", "navy"]);
+
+function lastWornDates(history: OutfitHistory[]) {
+  const result = new Map<string, string>();
+  for (const entry of history) {
+    const current = result.get(entry.topId);
+    if (!current || entry.date > current) result.set(entry.topId, entry.date);
+  }
+  return result;
+}
+
+function colorScore(top: Garment, bottom: Garment): number {
+  const topColor = top.primaryColor;
+  const bottomColor = bottom.primaryColor;
+  if (bottomColor === "black") return neutralColors.has(topColor) ? 15 : 14;
+  if (bottomColor === "gray" || bottomColor === "charcoal") {
+    return ["white", "black", "navy", "blue", "light_blue", "burgundy"].includes(topColor)
+      ? 15
+      : 13;
+  }
+  if (bottomColor === "indigo" || bottomColor === "blue") {
+    return ["white", "ivory", "gray", "black", "navy", "beige", "green"].includes(topColor)
+      ? 15
+      : 12;
+  }
+  if (bottomColor === "beige") {
+    return ["white", "ivory", "black", "navy", "green", "blue", "burgundy"].includes(topColor)
+      ? 15
+      : 12;
+  }
+  if (topColor === bottomColor) return neutralColors.has(topColor) ? 13 : 11;
+  return neutralColors.has(topColor) ? 14 : 12;
+}
+
+function silhouetteScore(top: Garment, bottom: Garment): number {
+  if (bottom.silhouette === "wide") {
+    if (["regular", "relaxed"].includes(top.silhouette)) return 20;
+    if (top.silhouette === "oversized") return 18;
+    if (top.silhouette === "compact") return 17;
+    return 15;
+  }
+  if (["straight", "tapered", "slim"].includes(bottom.silhouette)) {
+    if (["oversized", "relaxed"].includes(top.silhouette)) return 20;
+    if (top.silhouette === "regular") return 18;
+    return 16;
+  }
+  return 16;
+}
+
+function compatibilityScore(top: Garment, bottom: Garment): number {
+  const overlap = top.styleTags.filter((tag) => bottom.styleTags.includes(tag)).length;
+  let score = 18 + Math.min(4, overlap * 2);
+  if (top.styleTags.includes("korean") && bottom.styleTags.includes("korean")) score += 2;
+  if (["black", "gray", "charcoal"].includes(bottom.primaryColor)) score += 1;
+  return Math.min(25, score);
+}
+
+function styleScore(top: Garment): number {
+  let score = 3;
+  if (top.styleTags.includes("korean")) score += 3;
+  if (top.styleTags.some((tag) => ["clean", "minimal"].includes(tag))) score += 2;
+  if (top.styleTags.some((tag) => ["smart", "oversized"].includes(tag))) score += 1;
+  return Math.min(10, score);
+}
+
+function rotationScore(
+  top: Garment,
+  history: OutfitHistory[],
+  today: string,
+  lastWorn: string | undefined,
+): number {
+  if (!lastWorn) return 5;
+  const days = daysBetween(today, lastWorn);
+  const recentCount = history.filter(
+    (entry) => entry.topId === top.id && daysBetween(today, entry.date) <= 30,
+  ).length;
+  if (days >= 60) return 5;
+  if (days >= 30) return 4;
+  if (days >= 15) return recentCount <= 1 ? 4 : 3;
+  if (days >= 10) return 2;
+  return 0;
+}
+
+function createReason(top: Garment, bottom: Garment, breakdown: RecommendationBreakdown) {
+  const points: string[] = [];
+  if (breakdown.color >= 14) points.push(`${bottom.name}と色が合わせやすい`);
+  if (breakdown.silhouette >= 18) points.push("上下のシルエットがきれいにまとまる");
+  if (breakdown.style >= 8) points.push("韓国系・清潔感のある印象を作りやすい");
+  if (breakdown.rotation >= 4) points.push("最近出番が少なく、ローテーションにも良い");
+  if (points.length < 2) points.push(`${top.category.replaceAll("_", " ")}としてバランスが良い`);
+  return `${points.slice(0, 2).join("。")}。`;
+}
+
+function scoreTop(
+  top: Garment,
+  bottom: Garment,
+  history: OutfitHistory[],
+  today: string,
+  yesterdayTop: Garment | null,
+  lastWorn: string | undefined,
+) {
+  const repeatPenalty =
+    yesterdayTop && yesterdayTop.primaryColor === top.primaryColor ? -3 : 0;
+  const breakdown: RecommendationBreakdown = {
+    compatibility: compatibilityScore(top, bottom),
+    silhouette: silhouetteScore(top, bottom),
+    color: colorScore(top, bottom),
+    weather: 12,
+    style: styleScore(top),
+    tpo: 8,
+    rotation: rotationScore(top, history, today, lastWorn),
+    colorRepeatPenalty: repeatPenalty,
+  };
+  const score = Math.max(
+    0,
+    Math.min(100, Object.values(breakdown).reduce((total, value) => total + value, 0)),
+  );
+  return { breakdown, score, reason: createReason(top, bottom, breakdown) };
+}
+
+function matchesCondition(top: Garment, condition: Condition) {
+  if (condition === "auto") return true;
+  if (condition === "short") return top.sleeveType === "short";
+  if (condition === "long") return top.sleeveType === "long";
+  return top.category === "long_sleeve_shirt";
+}
+
+export function recommendTops({
+  garments,
+  history,
+  bottom,
+  condition,
+  today,
+  limit = 5,
+}: RecommendationInput): RecommendationResult {
+  const tops = garments.filter(
+    (item) => item.type === "top" && item.available && matchesCondition(item, condition),
+  );
+  const topById = new Map(garments.map((item) => [item.id, item]));
+  const lastWorn = lastWornDates(history);
+  const yesterday = history.find((entry) => entry.date === shiftDate(today, -1)) ?? null;
+  const yesterdayTop = yesterday ? topById.get(yesterday.topId) ?? null : null;
+  const explicitYesterdayCategory =
+    condition === "long_sleeve_shirt" && yesterdayTop?.category === "long_sleeve_shirt";
+
+  const scored = tops.map((top) => {
+    const result = scoreTop(
+      top,
+      bottom,
+      history,
+      today,
+      yesterdayTop,
+      lastWorn.get(top.id),
+    );
+    return {
+      top,
+      ...result,
+      lastWornDate: lastWorn.get(top.id) ?? null,
+    };
+  });
+
+  const sortByScore = (a: (typeof scored)[number], b: (typeof scored)[number]) =>
+    b.score - a.score || a.top.name.localeCompare(b.top.name, "ja");
+  const withinRotation = scored.filter(
+    (item) => !item.lastWornDate || daysBetween(today, item.lastWornDate) >= 10,
+  );
+  const strict = withinRotation
+    .filter(
+      (item) =>
+        !yesterdayTop ||
+        explicitYesterdayCategory ||
+        item.top.category !== yesterdayTop.category,
+    )
+    .sort(sortByScore);
+
+  const selected: Array<(typeof scored)[number] & { exceptionReason: string | null }> =
+    strict.slice(0, limit).map((item) => ({ ...item, exceptionReason: null }));
+  const selectedIds = new Set(selected.map((item) => item.top.id));
+  const notices: string[] = [];
+
+  if (selected.length < limit && yesterdayTop && !explicitYesterdayCategory) {
+    const sameCategory = withinRotation
+      .filter(
+        (item) => item.top.category === yesterdayTop.category && !selectedIds.has(item.top.id),
+      )
+      .sort(sortByScore);
+    for (const item of sameCategory) {
+      if (selected.length >= limit) break;
+      selected.push({
+        ...item,
+        exceptionReason: "候補不足のため、昨日と同じカテゴリを例外的に表示しています。",
+      });
+      selectedIds.add(item.top.id);
+    }
+    if (sameCategory.length > 0) {
+      notices.push("候補不足のため、昨日と同じカテゴリの制限を一部緩和しました。");
+    }
+  }
+
+  if (selected.length < limit) {
+    const rotationExceptions = scored
+      .filter(
+        (item) =>
+          item.lastWornDate &&
+          daysBetween(today, item.lastWornDate) < 10 &&
+          !selectedIds.has(item.top.id),
+      )
+      .sort((a, b) => {
+        const aDays = daysBetween(today, a.lastWornDate as string);
+        const bDays = daysBetween(today, b.lastWornDate as string);
+        return bDays - aDays || sortByScore(a, b);
+      });
+    for (const item of rotationExceptions) {
+      if (selected.length >= limit) break;
+      selected.push({
+        ...item,
+        exceptionReason: "本来は10日ルール上避けたいアイテムですが、候補不足のため表示しています。",
+      });
+      selectedIds.add(item.top.id);
+    }
+    if (rotationExceptions.length > 0) {
+      notices.push("候補不足のため、10日ルール対象を最終着用日が古い順に追加しました。");
+    }
+  }
+
+  const recommendations: Recommendation[] = selected.map((item, index) => ({
+    garment: item.top,
+    rank: index + 1,
+    score: item.score,
+    reason: item.reason,
+    breakdown: item.breakdown,
+    exceptionReason: item.exceptionReason,
+    lastWornDate: item.lastWornDate,
+  }));
+
+  if (recommendations.length < limit) {
+    notices.push(`条件に合うトップスは${recommendations.length}件でした。`);
+  }
+
+  return { recommendations, notices, yesterday };
+}

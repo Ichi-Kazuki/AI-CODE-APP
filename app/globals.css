@@ -280,6 +280,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .results-intro { padding-bottom: 22px; border-bottom: 1px solid var(--line); }
 .results-intro h2 { font-size: 34px; }
 .results-intro p { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.ranking-source { width: fit-content; margin-top: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 99px; background: #e7ede8; color: var(--green); font-size: 9px; font-weight: 800; letter-spacing: .04em; }
+.ranking-source::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.ranking-source--rules { background: #eee9df; color: #766347; }
 .recommendation-list { display: grid; gap: 13px; padding-top: 18px; }
 .recommendation-card { display: grid; grid-template-columns: 62px 1fr; overflow: hidden; border: 1px solid var(--line); border-radius: 22px; background: var(--card); box-shadow: 0 10px 30px rgba(31,39,35,.05); }
 .recommendation-card.rank-1 { border-color: #b79a6d; }
@@ -289,7 +292,9 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 .rank-1 .rank-block { background: #e7ddc9; }
 .recommendation-card__body { min-width: 0; padding: 19px 17px 17px; }
 .recommendation-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.recommendation-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
 .category-label { color: var(--gold); font-size: 9px; font-weight: 800; letter-spacing: .08em; }
+.discovery-label { padding: 3px 7px; border-radius: 99px; background: #e6efe8; color: var(--green); font-size: 8px; font-weight: 800; }
 .recommendation-title h3 { margin: 5px 0 0; font-size: 16px; line-height: 1.45; }
 .score { flex: 0 0 auto; display: flex; align-items: baseline; color: var(--green); }
 .score strong { font: italic 700 28px/1 Georgia, serif; }

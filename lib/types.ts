@@ -2,6 +2,8 @@ export type GarmentType = "top" | "bottom";
 export type SleeveType = "short" | "long" | "none";
 export type Condition = "auto" | "short" | "long" | "long_sleeve_shirt";
 export type Season = "spring" | "summer" | "autumn" | "winter";
+export type RankingSource = "ai" | "rules";
+export type RecommendationSelectionType = "best" | "discovery" | "standard";
 
 export interface Garment {
   id: string;
@@ -122,6 +124,7 @@ export interface Recommendation {
   rank: number;
   score: number;
   reason: string;
+  selectionType: RecommendationSelectionType;
   breakdown: RecommendationBreakdown;
   exceptionReason: string | null;
   lastWornDate: string | null;
@@ -133,4 +136,7 @@ export interface RecommendationResult {
   yesterday: OutfitHistory | null;
   weather: WeatherSnapshot | null;
   weatherWarning: string | null;
+  rankingSource: RankingSource;
+  aiModel: string | null;
+  aiWarning: string | null;
 }

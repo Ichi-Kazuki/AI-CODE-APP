@@ -10,7 +10,7 @@ import type {
   WeatherSnapshot,
 } from "./types.ts";
 
-interface RecommendationInput {
+export interface RecommendationInput {
   garments: Garment[];
   history: OutfitHistory[];
   bottom: Garment;
@@ -18,6 +18,24 @@ interface RecommendationInput {
   today: string;
   limit?: number;
   weather?: WeatherSnapshot | null;
+}
+
+export interface RecommendationCandidate {
+  garment: Garment;
+  ruleScore: number;
+  ruleReason: string;
+  breakdown: RecommendationBreakdown;
+  exceptionReason: string | null;
+  lastWornDate: string | null;
+  recentWearCount30Days: number;
+}
+
+export interface RecommendationPlan {
+  candidates: RecommendationCandidate[];
+  notices: string[];
+  yesterday: OutfitHistory | null;
+  weather: WeatherSnapshot | null;
+  limit: number;
 }
 
 const neutralColors = new Set(["black", "white", "gray", "charcoal", "ivory", "navy"]);
@@ -244,7 +262,7 @@ function matchesCondition(top: Garment, condition: Condition) {
   return top.category === "long_sleeve_shirt";
 }
 
-export function recommendTops({
+export function buildRecommendationPlan({
   garments,
   history,
   bottom,
@@ -252,7 +270,7 @@ export function recommendTops({
   today,
   limit = 5,
   weather = null,
-}: RecommendationInput): RecommendationResult {
+}: RecommendationInput): RecommendationPlan {
   const currentSeason = seasonForDate(today);
   const tops = garments.filter(
     (item) =>
@@ -282,6 +300,12 @@ export function recommendTops({
       top,
       ...result,
       lastWornDate: lastWorn.get(top.id) ?? null,
+      recentWearCount30Days: history.filter(
+        (entry) =>
+          entry.topId === top.id &&
+          daysBetween(today, entry.date) >= 0 &&
+          daysBetween(today, entry.date) <= 30,
+      ).length,
     };
   });
 
@@ -300,7 +324,7 @@ export function recommendTops({
     .sort(sortByScore);
 
   const selected: Array<(typeof scored)[number] & { exceptionReason: string | null }> =
-    strict.slice(0, limit).map((item) => ({ ...item, exceptionReason: null }));
+    strict.map((item) => ({ ...item, exceptionReason: null }));
   const selectedIds = new Set(selected.map((item) => item.top.id));
   const notices: string[] = [];
   const seasonalBottomNotice = bottomSeasonWarning(bottom, currentSeason);
@@ -312,7 +336,7 @@ export function recommendTops({
         (item) => item.top.category === yesterdayTop.category && !selectedIds.has(item.top.id),
       )
       .sort(sortByScore);
-    for (const item of sameCategory) {
+    for (const item of sameCategory.slice(0, Math.max(0, limit - selected.length))) {
       if (selected.length >= limit) break;
       selected.push({
         ...item,
@@ -338,7 +362,7 @@ export function recommendTops({
         const bDays = daysBetween(today, b.lastWornDate as string);
         return bDays - aDays || sortByScore(a, b);
       });
-    for (const item of rotationExceptions) {
+    for (const item of rotationExceptions.slice(0, Math.max(0, limit - selected.length))) {
       if (selected.length >= limit) break;
       selected.push({
         ...item,
@@ -351,18 +375,8 @@ export function recommendTops({
     }
   }
 
-  const recommendations: Recommendation[] = selected.map((item, index) => ({
-    garment: item.top,
-    rank: index + 1,
-    score: item.score,
-    reason: item.reason,
-    breakdown: item.breakdown,
-    exceptionReason: item.exceptionReason,
-    lastWornDate: item.lastWornDate,
-  }));
-
-  if (recommendations.length < limit) {
-    notices.push(`条件に合うトップスは${recommendations.length}件でした。`);
+  if (selected.length < limit) {
+    notices.push(`条件に合うトップスは${selected.length}件でした。`);
   }
 
   if (
@@ -375,5 +389,49 @@ export function recommendTops({
     );
   }
 
-  return { recommendations, notices, yesterday, weather, weatherWarning: null };
+  return {
+    candidates: selected.map((item) => ({
+      garment: item.top,
+      ruleScore: item.score,
+      ruleReason: item.reason,
+      breakdown: item.breakdown,
+      exceptionReason: item.exceptionReason,
+      lastWornDate: item.lastWornDate,
+      recentWearCount30Days: item.recentWearCount30Days,
+    })),
+    notices,
+    yesterday,
+    weather,
+    limit,
+  };
+}
+
+export function recommendFromPlan(plan: RecommendationPlan): RecommendationResult {
+  const recommendations: Recommendation[] = plan.candidates
+    .slice(0, plan.limit)
+    .map((item, index) => ({
+      garment: item.garment,
+      rank: index + 1,
+      score: item.ruleScore,
+      reason: item.ruleReason,
+      selectionType: "standard",
+      breakdown: item.breakdown,
+      exceptionReason: item.exceptionReason,
+      lastWornDate: item.lastWornDate,
+    }));
+
+  return {
+    recommendations,
+    notices: [...plan.notices],
+    yesterday: plan.yesterday,
+    weather: plan.weather,
+    weatherWarning: null,
+    rankingSource: "rules",
+    aiModel: null,
+    aiWarning: null,
+  };
+}
+
+export function recommendTops(input: RecommendationInput): RecommendationResult {
+  return recommendFromPlan(buildRecommendationPlan(input));
 }

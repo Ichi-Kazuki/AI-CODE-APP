@@ -1,6 +1,13 @@
+import { env } from "cloudflare:workers";
 import { getSettings, listGarments, listHistory } from "@/db/repository";
+import {
+  applyAIRankingOrFallback,
+} from "@/lib/ai-ranking";
 import { tokyoDate } from "@/lib/dates";
-import { recommendTops } from "@/lib/recommendations";
+import {
+  buildRecommendationPlan,
+  recommendFromPlan,
+} from "@/lib/recommendations";
 import type { Condition } from "@/lib/types";
 import { getWeatherSafely } from "@/lib/weather";
 
@@ -25,16 +32,41 @@ export async function POST(request: Request) {
       return Response.json({ error: "選択したボトムスは現在利用できません。" }, { status: 400 });
     }
     const weatherResult = await getWeatherSafely(settings);
-    const result = recommendTops({
+    const today = tokyoDate();
+    const plan = buildRecommendationPlan({
       garments,
       history,
       bottom,
       condition,
-      today: tokyoDate(),
+      today,
       weather: weatherResult.weather,
     });
-    if (weatherResult.warning) result.notices.unshift(weatherResult.warning);
-    return Response.json({ ...result, weatherWarning: weatherResult.warning });
+    const fallback = recommendFromPlan(plan);
+    if (weatherResult.warning) fallback.notices.unshift(weatherResult.warning);
+
+    const runtimeEnv = env as unknown as {
+      OPENAI_API_KEY?: string;
+      OPENAI_MODEL?: string;
+    };
+
+    const result = await applyAIRankingOrFallback(
+      {
+        plan,
+        bottom,
+        condition,
+        today,
+        weather: weatherResult.weather,
+      },
+      {
+        apiKey: runtimeEnv.OPENAI_API_KEY ?? "",
+        model: runtimeEnv.OPENAI_MODEL,
+      },
+      fallback,
+    );
+    return Response.json({
+      ...result,
+      weatherWarning: weatherResult.warning,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "コーデを提案できませんでした。";
     return Response.json({ error: message }, { status: 500 });

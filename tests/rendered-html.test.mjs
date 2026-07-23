@@ -23,6 +23,9 @@ test("My AI Closetの主要フローが画面に実装されている", async ()
   assert.match(page, /\/api\/weather/);
   assert.match(page, /\/api\/locations/);
   assert.match(page, /季節外のボトムスを手動で選ぶ/);
+  assert.match(page, /AIスタイリスト評価/);
+  assert.match(page, /ルールベース評価/);
+  assert.match(page, /発掘候補/);
   assert.match(recommendations, /このボトムスは冬は寒く感じやすいため/);
   assert.doesNotMatch(page, /codex-preview|Your site is taking shape|react-loading-skeleton/i);
 });

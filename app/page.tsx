@@ -754,6 +754,9 @@ export default function Home() {
                   <span className="section-kicker">TODAY&apos;S TOP 5</span>
                   <h2 id="recommendations-heading">今日のおすすめ</h2>
                   <p>{garmentById.get(selectedBottomId ?? "")?.name} × {conditionLabels[condition]}</p>
+                  <span className={`ranking-source ranking-source--${results.rankingSource}`}>
+                    {results.rankingSource === "ai" ? "AIスタイリスト評価" : "ルールベース評価"}
+                  </span>
                 </div>
 
                 {results.notices.map((notice) => (
@@ -770,7 +773,12 @@ export default function Home() {
                       <div className="recommendation-card__body">
                         <div className="recommendation-title">
                           <div>
-                            <span className="category-label">{categoryLabels[recommendation.garment.category] ?? recommendation.garment.category}</span>
+                            <div className="recommendation-labels">
+                              <span className="category-label">{categoryLabels[recommendation.garment.category] ?? recommendation.garment.category}</span>
+                              {recommendation.selectionType === "discovery" && (
+                                <span className="discovery-label">発掘候補</span>
+                              )}
+                            </div>
                             <h3>{recommendation.garment.name}</h3>
                           </div>
                           <div className="score"><strong>{recommendation.score}</strong><span>/100</span></div>

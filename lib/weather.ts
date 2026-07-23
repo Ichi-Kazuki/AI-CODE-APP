@@ -1,6 +1,12 @@
 import type { AppSettings, LocationCandidate, WeatherSnapshot } from "./types";
 
 const REQUEST_TIMEOUT_MS = 6_000;
+const WEATHER_CACHE_MS = 20 * 60 * 1_000;
+const weatherCache = new Map<
+  string,
+  { expiresAt: number; weather: WeatherSnapshot }
+>();
+let openMeteoUnavailableUntil = 0;
 
 interface GeocodingResponse {
   results?: Array<{
@@ -28,6 +34,32 @@ interface ForecastResponse {
     precipitation_sum?: number[];
     precipitation_probability_max?: number[];
     weather_code?: number[];
+  };
+}
+
+interface MetForecastResponse {
+  properties?: {
+    timeseries?: Array<{
+      time?: string;
+      data?: {
+        instant?: {
+          details?: {
+            air_temperature?: number;
+            relative_humidity?: number;
+          };
+        };
+        next_1_hours?: {
+          summary?: { symbol_code?: string };
+          details?: {
+            precipitation_amount?: number;
+            probability_of_precipitation?: number;
+          };
+        };
+        next_6_hours?: {
+          summary?: { symbol_code?: string };
+        };
+      };
+    }>;
   };
 }
 
@@ -63,6 +95,33 @@ export function weatherCodeLabel(code: number): string {
   return "天候不明";
 }
 
+function weatherCodeFromSymbol(symbol = ""): number {
+  const value = symbol.toLowerCase();
+  if (value.includes("thunder")) return 95;
+  if (value.includes("snow")) return value.includes("showers") ? 85 : 71;
+  if (value.includes("sleet")) return 67;
+  if (value.includes("rain")) return value.includes("showers") ? 80 : 61;
+  if (value.includes("fog")) return 45;
+  if (value.includes("cloudy")) {
+    return value.includes("partly") ? 2 : 3;
+  }
+  if (value.includes("fair")) return 1;
+  if (value.includes("clear")) return 0;
+  return 3;
+}
+
+function dateInTimezone(value: string | Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(typeof value === "string" ? new Date(value) : value);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((part) => part.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
 export async function searchJapaneseLocations(query: string): Promise<LocationCandidate[]> {
   const search = query.trim();
   if (search.length < 2) return [];
@@ -96,7 +155,7 @@ export async function searchJapaneseLocations(query: string): Promise<LocationCa
   }
 }
 
-export async function fetchWeather(settings: AppSettings): Promise<WeatherSnapshot> {
+async function fetchOpenMeteoWeather(settings: AppSettings): Promise<WeatherSnapshot> {
   const params = new URLSearchParams({
     latitude: String(settings.latitude),
     longitude: String(settings.longitude),
@@ -150,6 +209,119 @@ export async function fetchWeather(settings: AppSettings): Promise<WeatherSnapsh
     };
   } finally {
     timeout.cancel();
+  }
+}
+
+async function fetchMetNorwayWeather(settings: AppSettings): Promise<WeatherSnapshot> {
+  const params = new URLSearchParams({
+    lat: settings.latitude.toFixed(4),
+    lon: settings.longitude.toFixed(4),
+  });
+  const timeout = requestSignal();
+  try {
+    const response = await fetch(
+      `https://api.met.no/weatherapi/locationforecast/2.0/compact?${params.toString()}`,
+      {
+        signal: timeout.signal,
+        headers: {
+          accept: "application/json",
+          "user-agent":
+            "MyAICloset/1.0 https://my-ai-closet-jp-2026.shusilyu-465-tls.chatgpt.site",
+        },
+      },
+    );
+    if (!response.ok) {
+      const detail = (await response.text()).slice(0, 240);
+      throw new Error(`MET Norway Locationforecast ${response.status}: ${detail}`);
+    }
+    const data = (await response.json()) as MetForecastResponse;
+    const timeseries = data.properties?.timeseries ?? [];
+    const current = timeseries[0];
+    const currentDetails = current?.data?.instant?.details;
+    if (!current?.time || !currentDetails) {
+      throw new Error("MET Norwayの天気データ形式が正しくありません。");
+    }
+
+    const today = dateInTimezone(new Date(), settings.timezone);
+    const todaySeries = timeseries.filter(
+      (item) => item.time && dateInTimezone(item.time, settings.timezone) === today,
+    );
+    const dailySeries = todaySeries.length > 0 ? todaySeries : timeseries.slice(0, 24);
+    const temperatures = dailySeries
+      .map((item) => item.data?.instant?.details?.air_temperature)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    if (temperatures.length === 0) {
+      throw new Error("MET Norwayから当日の気温を取得できませんでした。");
+    }
+
+    const precipitationValues = dailySeries
+      .map((item) => item.data?.next_1_hours?.details?.precipitation_amount)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    const probabilities = dailySeries
+      .map((item) => item.data?.next_1_hours?.details?.probability_of_precipitation)
+      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+    const symbol =
+      current.data?.next_1_hours?.summary?.symbol_code ??
+      current.data?.next_6_hours?.summary?.symbol_code ??
+      "cloudy";
+    const weatherCode = weatherCodeFromSymbol(symbol);
+
+    return {
+      locationName: settings.locationName,
+      observedAt: current.time,
+      weatherCode,
+      weatherLabel: weatherCodeLabel(weatherCode),
+      currentTemperature: requireNumber(currentDetails.air_temperature, "現在気温"),
+      maxTemperature: Math.max(...temperatures),
+      minTemperature: Math.min(...temperatures),
+      humidity: requireNumber(currentDetails.relative_humidity, "湿度"),
+      currentPrecipitation:
+        current.data?.next_1_hours?.details?.precipitation_amount ?? 0,
+      precipitationSum: precipitationValues.reduce((total, value) => total + value, 0),
+      precipitationProbability:
+        probabilities.length > 0 ? Math.max(...probabilities) : null,
+    };
+  } finally {
+    timeout.cancel();
+  }
+}
+
+export async function fetchWeather(settings: AppSettings): Promise<WeatherSnapshot> {
+  const cacheKey = `${settings.latitude.toFixed(4)},${settings.longitude.toFixed(4)}`;
+  const cached = weatherCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.weather;
+
+  let openMeteoError: unknown = null;
+  if (Date.now() >= openMeteoUnavailableUntil) {
+    try {
+      const weather = await fetchOpenMeteoWeather(settings);
+      weatherCache.set(cacheKey, {
+        expiresAt: Date.now() + WEATHER_CACHE_MS,
+        weather,
+      });
+      return weather;
+    } catch (error) {
+      openMeteoError = error;
+      if (error instanceof Error && error.message.includes("API 429")) {
+        openMeteoUnavailableUntil = Date.now() + 6 * 60 * 60 * 1_000;
+      }
+      console.warn("Open-Meteo forecast unavailable; trying MET Norway", error);
+    }
+  }
+
+  try {
+    const weather = await fetchMetNorwayWeather(settings);
+    weatherCache.set(cacheKey, {
+      expiresAt: Date.now() + WEATHER_CACHE_MS,
+      weather,
+    });
+    return weather;
+  } catch (metNorwayError) {
+    const primaryMessage =
+      openMeteoError instanceof Error ? openMeteoError.message : "Open-Meteoを利用できません。";
+    const fallbackMessage =
+      metNorwayError instanceof Error ? metNorwayError.message : "MET Norwayを利用できません。";
+    throw new Error(`${primaryMessage} / ${fallbackMessage}`);
   }
 }
 

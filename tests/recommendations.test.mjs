@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recommendTops } from "../lib/recommendations.ts";
+import { recommendTops, weatherScore } from "../lib/recommendations.ts";
 
 const now = "2026-07-23T00:00:00.000Z";
 
@@ -99,14 +99,18 @@ test("昨日と同じカテゴリを避ける", () => {
     sleeveType: "long",
   });
   const alternatives = Array.from({ length: 5 }, (_, index) =>
-    garment(`ALT_${index}`, { category: "long_sleeve_tshirt", sleeveType: "long" }),
+    garment(`ALT_${index}`, {
+      category: "long_sleeve_tshirt",
+      sleeveType: "long",
+      season: ["autumn"],
+    }),
   );
   const result = recommendTops({
     garments: [bottom, yesterdayShirt, otherShirt, ...alternatives],
     history: [history("H1", "2026-07-22", "YESTERDAY")],
     bottom,
     condition: "long",
-    today: "2026-07-23",
+    today: "2026-10-23",
   });
 
   assert.ok(!result.recommendations.some((item) => item.garment.id === "SAME_CATEGORY"));
@@ -159,21 +163,8 @@ test("暑く湿度が高い日は薄手の半袖を天候点で優先する", ()
     thickness: "thick",
     material: "cotton",
   });
-  const result = recommendTops({
-    garments: [bottom, warmTop, coolTop],
-    history: [],
-    bottom,
-    condition: "auto",
-    today: "2026-07-23",
-    weather: hotWeather,
-  });
-
-  assert.equal(result.recommendations[0].garment.id, "COOL_TOP");
-  assert.equal(result.recommendations[0].breakdown.weather, 15);
-  assert.ok(
-    result.recommendations[0].breakdown.weather >
-      result.recommendations[1].breakdown.weather,
-  );
+  assert.equal(weatherScore(coolTop, hotWeather), 15);
+  assert.ok(weatherScore(coolTop, hotWeather) > weatherScore(warmTop, hotWeather));
 });
 
 test("天気がない場合も中立点でコーデ提案を継続する", () => {
@@ -196,7 +187,7 @@ test("真夏日に長袖を明示指定した場合は注意を表示する", ()
     garments: [
       bottom,
       garment("LONG_TOP", {
-        category: "long_sleeve_tshirt",
+        category: "long_sleeve_shirt",
         sleeveType: "long",
       }),
     ],

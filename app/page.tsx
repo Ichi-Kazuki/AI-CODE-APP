@@ -52,6 +52,9 @@ const categoryOptions = {
     ["sweatshirt", "スウェット"],
     ["hoodie", "パーカー"],
     ["cardigan", "カーディガン"],
+    ["knit_polo", "ニットポロ"],
+    ["flannel", "フランネル"],
+    ["shirt_jacket", "シャツジャケット"],
     ["outerwear", "アウター"],
   ],
   bottom: [
@@ -105,6 +108,12 @@ const silhouetteLabels = Object.fromEntries(silhouetteOptions) as Record<string,
 const conditionLabels = Object.fromEntries(
   conditionOptions.map((option) => [option.value, option.label]),
 ) as Record<Condition, string>;
+const seasonLabels: Record<string, string> = {
+  spring: "春",
+  summer: "夏",
+  autumn: "秋",
+  winter: "冬",
+};
 
 const colorHex: Record<string, string> = {
   black: "#262626",
@@ -734,6 +743,7 @@ export default function Home() {
                     <div className="tag-row">
                       <span>{colorLabels[garment.primaryColor] ?? garment.primaryColor}</span>
                       <span>{silhouetteLabels[garment.silhouette] ?? garment.silhouette}</span>
+                      <span>{garment.season.map((season) => seasonLabels[season] ?? season).join("・")}</span>
                       {garment.groupCode && <span>{garment.groupCode}</span>}
                     </div>
                     <div className="card-actions">

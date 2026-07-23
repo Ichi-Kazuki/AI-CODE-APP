@@ -1,7 +1,9 @@
 import { getD1 } from "./index";
-import { seedGarments } from "./seed";
+import { canonicalTopGarments, seedGarments } from "./seed";
+import type { GarmentInput } from "@/lib/types";
 
 let initialization: Promise<void> | null = null;
+const WINTER_INVENTORY_MIGRATION = "winter_inventory_v1";
 
 const createGarmentsSql = `
   CREATE TABLE IF NOT EXISTS garments (
@@ -63,12 +65,124 @@ const createSettingsSql = `
   )
 `;
 
+const createMigrationsSql = `
+  CREATE TABLE IF NOT EXISTS app_migrations (
+    id TEXT PRIMARY KEY NOT NULL,
+    applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )
+`;
+
+const insertGarmentSql = `
+  INSERT OR IGNORE INTO garments (
+    id, name, type, category, sleeve_type, primary_color, secondary_color,
+    pattern, material, thickness, silhouette, fit, season, style_tags,
+    formality, temperature_min, temperature_max, rain_suitability,
+    group_code, image_url, available, notes, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+`;
+
+const insertGarmentIfNameMissingSql = `
+  INSERT INTO garments (
+    id, name, type, category, sleeve_type, primary_color, secondary_color,
+    pattern, material, thickness, silhouette, fit, season, style_tags,
+    formality, temperature_min, temperature_max, rain_suitability,
+    group_code, image_url, available, notes, created_at, updated_at
+  )
+  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+  WHERE NOT EXISTS (
+    SELECT 1 FROM garments WHERE lower(name) = lower(?)
+  )
+`;
+
+const updateCanonicalGarmentSql = `
+  UPDATE garments SET
+    type = ?, category = ?, sleeve_type = ?, primary_color = ?, secondary_color = ?,
+    pattern = ?, material = ?, thickness = ?, silhouette = ?, fit = ?,
+    season = ?, style_tags = ?, formality = ?, temperature_min = ?,
+    temperature_max = ?, rain_suitability = ?, group_code = ?, image_url = ?,
+    notes = ?, updated_at = ?
+  WHERE lower(name) = lower(?)
+`;
+
+function garmentValues(item: GarmentInput, now: string) {
+  return [
+    item.id as string,
+    item.name,
+    item.type,
+    item.category,
+    item.sleeveType,
+    item.primaryColor,
+    item.secondaryColor ?? null,
+    item.pattern ?? "solid",
+    item.material ?? null,
+    item.thickness ?? "medium",
+    item.silhouette ?? "regular",
+    item.fit ?? "regular",
+    JSON.stringify(item.season ?? []),
+    JSON.stringify(item.styleTags ?? []),
+    item.formality ?? "medium",
+    item.temperatureMin ?? null,
+    item.temperatureMax ?? null,
+    item.rainSuitability ?? null,
+    item.groupCode ?? null,
+    item.imageUrl ?? null,
+    item.available === false ? 0 : 1,
+    item.notes ?? null,
+    now,
+    now,
+  ];
+}
+
+async function syncCanonicalWardrobe(now: string) {
+  const d1 = getD1();
+  const applied = await d1
+    .prepare("SELECT id FROM app_migrations WHERE id = ?")
+    .bind(WINTER_INVENTORY_MIGRATION)
+    .first<{ id: string }>();
+  if (applied) return;
+
+  const statements = canonicalTopGarments.flatMap((item) => [
+    d1.prepare(updateCanonicalGarmentSql).bind(
+      item.type,
+      item.category,
+      item.sleeveType,
+      item.primaryColor,
+      item.secondaryColor ?? null,
+      item.pattern ?? "solid",
+      item.material ?? null,
+      item.thickness ?? "medium",
+      item.silhouette ?? "regular",
+      item.fit ?? "regular",
+      JSON.stringify(item.season ?? []),
+      JSON.stringify(item.styleTags ?? []),
+      item.formality ?? "medium",
+      item.temperatureMin ?? null,
+      item.temperatureMax ?? null,
+      item.rainSuitability ?? null,
+      item.groupCode ?? null,
+      item.imageUrl ?? null,
+      item.notes ?? null,
+      now,
+      item.name,
+    ),
+    d1
+      .prepare(insertGarmentIfNameMissingSql)
+      .bind(...garmentValues(item, now), item.name),
+  ]);
+  await d1.batch(statements);
+  await d1
+    .prepare("INSERT OR IGNORE INTO app_migrations (id, applied_at) VALUES (?, ?)")
+    .bind(WINTER_INVENTORY_MIGRATION, now)
+    .run();
+}
+
 async function initialize() {
   const d1 = getD1();
   await d1.batch([
     d1.prepare(createGarmentsSql),
     d1.prepare(createHistorySql),
     d1.prepare(createSettingsSql),
+    d1.prepare(createMigrationsSql),
     d1.prepare(
       "CREATE INDEX IF NOT EXISTS garments_type_available_idx ON garments(type, available)",
     ),
@@ -97,47 +211,15 @@ async function initialize() {
     .prepare("SELECT COUNT(*) AS count FROM garments")
     .first<{ count: number }>();
 
-  if (Number(countRow?.count ?? 0) > 0) return;
-
-  const insertSql = `
-    INSERT OR IGNORE INTO garments (
-      id, name, type, category, sleeve_type, primary_color, secondary_color,
-      pattern, material, thickness, silhouette, fit, season, style_tags,
-      formality, temperature_min, temperature_max, rain_suitability,
-      group_code, image_url, available, notes, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-
-  await d1.batch(
-    seedGarments.map((item) =>
-      d1.prepare(insertSql).bind(
-        item.id,
-        item.name,
-        item.type,
-        item.category,
-        item.sleeveType,
-        item.primaryColor,
-        item.secondaryColor ?? null,
-        item.pattern ?? "solid",
-        item.material ?? null,
-        item.thickness ?? "medium",
-        item.silhouette ?? "regular",
-        item.fit ?? "regular",
-        JSON.stringify(item.season ?? []),
-        JSON.stringify(item.styleTags ?? []),
-        item.formality ?? "medium",
-        item.temperatureMin ?? null,
-        item.temperatureMax ?? null,
-        item.rainSuitability ?? null,
-        item.groupCode ?? null,
-        item.imageUrl ?? null,
-        item.available === false ? 0 : 1,
-        item.notes ?? null,
-        now,
-        now,
+  if (Number(countRow?.count ?? 0) === 0) {
+    await d1.batch(
+      seedGarments.map((item) =>
+        d1.prepare(insertGarmentSql).bind(...garmentValues(item, now)),
       ),
-    ),
-  );
+    );
+  }
+
+  await syncCanonicalWardrobe(now);
 }
 
 export async function ensureDatabase() {

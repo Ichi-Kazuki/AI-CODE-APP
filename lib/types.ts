@@ -1,6 +1,7 @@
 export type GarmentType = "top" | "bottom";
 export type SleeveType = "short" | "long" | "none";
 export type Condition = "auto" | "short" | "long" | "long_sleeve_shirt";
+export type Season = "spring" | "summer" | "autumn" | "winter";
 
 export interface Garment {
   id: string;

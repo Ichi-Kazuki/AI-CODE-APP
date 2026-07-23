@@ -15,6 +15,13 @@
       "when": 1784779452272,
       "tag": "0001_bouncy_wong",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1784786833396,
+      "tag": "0002_jittery_baron_strucker",
+      "breakpoints": true
     }
   ]
 }

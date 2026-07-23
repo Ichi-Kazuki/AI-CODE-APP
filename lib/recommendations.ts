@@ -6,6 +6,7 @@ import type {
   Recommendation,
   RecommendationBreakdown,
   RecommendationResult,
+  Season,
   WeatherSnapshot,
 } from "./types.ts";
 
@@ -20,6 +21,34 @@ interface RecommendationInput {
 }
 
 const neutralColors = new Set(["black", "white", "gray", "charcoal", "ivory", "navy"]);
+const summerTopCategories = new Set([
+  "short_sleeve_tshirt",
+  "short_sleeve_shirt",
+  "short_sleeve_polo",
+  "long_sleeve_shirt",
+]);
+
+export function seasonForDate(date: string): Season {
+  const month = Number(date.slice(5, 7));
+  if (month >= 3 && month <= 5) return "spring";
+  if (month >= 6 && month <= 8) return "summer";
+  if (month >= 9 && month <= 11) return "autumn";
+  return "winter";
+}
+
+export function isGarmentEligibleForSeason(
+  garment: Garment,
+  season: Season,
+): boolean {
+  if (!garment.season.includes(season)) return false;
+  if (season !== "summer") return true;
+
+  if (!summerTopCategories.has(garment.category)) return false;
+  if (garment.sleeveType === "long") {
+    return garment.category === "long_sleeve_shirt";
+  }
+  return garment.sleeveType === "short";
+}
 
 function lastWornDates(history: OutfitHistory[]) {
   const result = new Map<string, string>();
@@ -212,8 +241,13 @@ export function recommendTops({
   limit = 5,
   weather = null,
 }: RecommendationInput): RecommendationResult {
+  const currentSeason = seasonForDate(today);
   const tops = garments.filter(
-    (item) => item.type === "top" && item.available && matchesCondition(item, condition),
+    (item) =>
+      item.type === "top" &&
+      item.available &&
+      isGarmentEligibleForSeason(item, currentSeason) &&
+      matchesCondition(item, condition),
   );
   const topById = new Map(garments.map((item) => [item.id, item]));
   const lastWorn = lastWornDates(history);
